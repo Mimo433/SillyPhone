@@ -3708,6 +3708,19 @@ function _buildSettingsHTML() {
           <label style="flex:1" title="Use {{prompt}} to inject the visual description">Slash Command</label>
           <input type="text" id="sp_img_cmd" style="flex:2;background:var(--SmartThemeDarkerColor);color:var(--SmartThemeBodyColor);border:1px solid var(--SmartThemeBorderColor);border-radius:4px;padding:4px;" value="${_escHtml(s.imageGenCommand || '/imagine quiet=true "{{prompt}}"')}"/>
         </div>
+          <div class="sillyphone-setting-row" style="flex-direction:column; align-items:stretch; gap:4px; margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+                <label style="font-weight:bold; color:#888;">Prompt Presets</label>
+                <div style="display:flex; gap:4px; align-items:center;">
+                    <select id="sp_img_preset_select" style="max-width:120px; background:var(--SmartThemeDarkerColor);color:var(--SmartThemeBodyColor);border:1px solid var(--SmartThemeBorderColor);border-radius:4px;padding:4px;font-size:11px;">
+                        <option value="">-- Custom --</option>
+                        ${(s.imagePromptPresets || []).map((p, i) => `<option value="${i}">${_escHtml(p.name)}</option>`).join('')}
+                    </select>
+                    <button id="sp_img_preset_save" style="padding:4px 8px;font-size:11px;background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.2);color:white;border-radius:4px;cursor:pointer;">Save</button>
+                    <button id="sp_img_preset_del" style="padding:4px 8px;font-size:11px;background:rgba(255,0,0,0.2);border:1px solid rgba(255,0,0,0.3);color:#ff6b6b;border-radius:4px;cursor:pointer;">Del</button>
+                </div>
+            </div>
+          </div>
         <div class="sillyphone-setting-row" style="flex-direction:column; align-items:stretch; gap:4px; margin-bottom:8px;">
           <label title="Instructions given to the AI on how to write the image prompt">AI Instruction</label>
           <textarea id="sp_img_inst" rows="3" style="background:var(--SmartThemeDarkerColor);color:var(--SmartThemeBodyColor);border:1px solid var(--SmartThemeBorderColor);border-radius:4px;padding:6px;resize:vertical;font-family:inherit;">${_escHtml(s.imagePromptInstruction || 'detailed visual description of the photo if applicable, else empty string')}</textarea>
