@@ -3712,10 +3712,11 @@ function _buildSettingsHTML() {
             <div style="display:flex; justify-content:space-between; align-items:center;">
                 <label style="font-weight:bold; color:#888;">Prompt Presets</label>
                 <div style="display:flex; gap:4px; align-items:center;">
-                    <select id="sp_img_preset_select" style="max-width:120px; background:var(--SmartThemeDarkerColor);color:var(--SmartThemeBodyColor);border:1px solid var(--SmartThemeBorderColor);border-radius:4px;padding:4px;font-size:11px;">
+                    <select id="sp_img_preset_select" style="width:80px; background:var(--SmartThemeDarkerColor);color:var(--SmartThemeBodyColor);border:1px solid var(--SmartThemeBorderColor);border-radius:4px;padding:4px;font-size:11px;">
                         <option value="">-- Custom --</option>
                         ${(s.imagePromptPresets || []).map((p, i) => `<option value="${i}">${_escHtml(p.name)}</option>`).join('')}
                     </select>
+                    <input type="text" id="sp_img_preset_name" placeholder="Name..." style="width:70px; background:var(--SmartThemeDarkerColor);color:var(--SmartThemeBodyColor);border:1px solid var(--SmartThemeBorderColor);border-radius:4px;padding:4px;font-size:11px;" />
                     <button id="sp_img_preset_save" style="padding:4px 8px;font-size:11px;background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.2);color:white;border-radius:4px;cursor:pointer;">Save</button>
                     <button id="sp_img_preset_del" style="padding:4px 8px;font-size:11px;background:rgba(255,0,0,0.2);border:1px solid rgba(255,0,0,0.3);color:#ff6b6b;border-radius:4px;cursor:pointer;">Del</button>
                 </div>
@@ -3777,6 +3778,7 @@ function _bindSettingsPanel() {
     const elImgInst = document.getElementById('sp_img_inst');
     const elProfVis = document.getElementById('sp_prof_vis_inst');
     const elPresetSel = document.getElementById('sp_img_preset_select');
+    const elPresetName = document.getElementById('sp_img_preset_name');
     
     const saveInstAndVis = () => {
         s.imagePromptInstruction = elImgInst?.value || '';
@@ -3793,15 +3795,19 @@ function _bindSettingsPanel() {
             const preset = s.imagePromptPresets[idx];
             if (elImgInst) elImgInst.value = preset.instruction || '';
             if (elProfVis) elProfVis.value = preset.profileVisual || '';
+            if (elPresetName) elPresetName.value = preset.name || '';
             saveInstAndVis();
+        } else {
+            if (elPresetName) elPresetName.value = '';
         }
     });
     
     document.getElementById('sp_img_preset_save')?.addEventListener('click', () => {
-        let name = prompt("Enter a name for this preset:", elPresetSel.options[elPresetSel.selectedIndex]?.text !== '-- Custom --' ? elPresetSel.options[elPresetSel.selectedIndex].text : '');
-        if (!name) return;
-        name = name.trim();
-        if (!name) return;
+        let name = elPresetName?.value?.trim();
+        if (!name) { 
+            if (elPresetName) elPresetName.style.borderColor = 'red';
+            return; 
+        }
         
         if (!s.imagePromptPresets) s.imagePromptPresets = [];
         const existingIdx = s.imagePromptPresets.findIndex(p => p.name.toLowerCase() === name.toLowerCase());
@@ -3820,9 +3826,9 @@ function _bindSettingsPanel() {
         saveSettings();
         
         // Quick re-render to update the dropdown list
-        const container = document.getElementById('sillyphone_settings_container');
-        if (container) {
-            container.innerHTML = _buildSettingsHTML();
+        const wrapper = document.getElementById('sillyphone_settings');
+        if (wrapper) {
+            wrapper.outerHTML = _buildSettingsHTML();
             _bindSettingsPanel();
             document.getElementById('sp_img_preset_select').value = existingIdx >= 0 ? existingIdx : s.imagePromptPresets.length - 1;
         }
@@ -3831,15 +3837,15 @@ function _bindSettingsPanel() {
     document.getElementById('sp_img_preset_del')?.addEventListener('click', () => {
         const idx = elPresetSel?.value;
         if (idx === '' || !s.imagePromptPresets || !s.imagePromptPresets[idx]) return;
-        if (confirm(`Delete preset "${s.imagePromptPresets[idx].name}"?`)) {
-            s.imagePromptPresets.splice(idx, 1);
-            saveSettings();
-            
-            const container = document.getElementById('sillyphone_settings_container');
-            if (container) {
-                container.innerHTML = _buildSettingsHTML();
-                _bindSettingsPanel();
-            }
+        
+        // Remove confirm() because Electron might block it
+        s.imagePromptPresets.splice(idx, 1);
+        saveSettings();
+        
+        const wrapper = document.getElementById('sillyphone_settings');
+        if (wrapper) {
+            wrapper.outerHTML = _buildSettingsHTML();
+            _bindSettingsPanel();
         }
     });
 
