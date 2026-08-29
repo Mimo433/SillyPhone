@@ -2723,27 +2723,27 @@ async function _renderInstalledApp(appId, pageId, params, screen) {
     const app = (ps.phoneApps || []).find(a => a.id === appId);
     if (!app) { screen.innerHTML = `<div class="rpg-phone-error">App not found.</div>`; return; }
 
-    _setNavTitle(app.name);
-
-    if (pageId === 'home' || !pageId) {
-        _logPhoneActivity('app', app.name, 'out', `Opened ${app.name}`);
-        const cacheKey = `app_feed_${appId}`;
-        if (ps.phoneCache[cacheKey]) { _renderAppFeed(screen, app, ps.phoneCache[cacheKey]); return; }
-        const sceneCtx = _buildSceneContext(800);
-        const sys = `You generate fresh content for the app "${app.name}" (${app.description || ''}) in this story world. Reply ONLY valid JSON array CRITICAL: DO NOT wrap the output in markdown code blocks. DO NOT use \`\`\`json or \`\`\`. Write the JSON directly in plain text! matching the app blueprint.`;
-        const usr = `${sceneCtx}\n\nGenerate 5 content cards for ${app.name}. Use same structure as the blueprint feedItems: [{"title":"","subtitle":"","badge":"","description":"","stats":{},"actions":[{"label":"","prompt":""}],"reviews":[]}]`;
-        try {
-            const raw   = await sendPhoneRequest(sys, usr);
-            const items  = _parseJsonRobust(raw, app.feedItems || []);
-            ps.phoneCache[cacheKey] = items; savePhoneState();
-            _renderAppFeed(screen, app, items);
-            _setRefreshAction(() => { delete ps.phoneCache[cacheKey]; savePhoneState(); _renderInstalledApp(appId, 'home', params, screen); });
-        } catch (e) { screen.innerHTML = `<div class="rpg-phone-error">Feed failed: ${_escHtml(e.message)}</div>`; }
-        return;
+    // Auto-migrate legacy apps
+    if (!app.screens && app.feedItems) {
+        app.navigation = [{ label: "Home", targetScreen: "home", icon: "🏠" }];
+        app.screens = {
+            home: {
+                type: "feed",
+                generationPrompt: `Generate 6 content cards. Use schema: [{"title":"","subtitle":"","badge":"","description":"","stats":{},"actions":[{"label":"","prompt":""}],"reviews":[]}]`,
+                uiSchema: { titleField: "title", bodyField: "description", imageField: "image" }
+            }
+        };
+        savePhoneState();
     }
 
-    if (pageId === 'detail') {
-        const item = params.item || {};
+    const currentScreenId = pageId && pageId !== 'home' ? pageId : (app.navigation?.[0]?.targetScreen || 'home');
+    const screenDef = app.screens?.[currentScreenId];
+    
+    _setNavTitle(app.name);
+
+    if (currentScreenId === 'detail' && params.item) {
+        // Detailed view logic
+        const item = params.item;
         _setNavTitle(item.title ? item.title.slice(0, 30) : app.name);
         _logPhoneActivity('app', app.name, 'in', `Viewed: "${_summarizeText(item.title, 60)}"`);
 
@@ -2760,15 +2760,16 @@ async function _renderInstalledApp(appId, pageId, params, screen) {
         screen.innerHTML = `
 <div class="rpg-phone-app-detail">
   <div class="rpg-phone-app-detail-header">
-    <div class="rpg-phone-app-detail-title">${_escHtml(item.title || '')}</div>
+    <div class="rpg-phone-app-detail-title">${_escHtml(item.title || item.heading || '')}</div>
     <div class="rpg-phone-app-detail-subtitle">${_escHtml(item.subtitle || '')}</div>
   </div>
-  <div class="rpg-phone-app-detail-body">${_escHtml(item.description || '')}</div>
+  <div class="rpg-phone-app-detail-body">${_escHtml(item.description || item.content || '')}</div>
+  ${item.image || item.photo ? `<div style="margin-bottom:12px;">${_parsePhoneImages(`[IMAGE: ${item.image || item.photo}]`)}</div>` : ''}
   ${statsHTML ? `<div class="rpg-phone-app-stats-grid">${statsHTML}</div>` : ''}
   <div class="rpg-phone-app-actions-row">${actionsHTML}</div>
   <div id="rpg_phone_app_action_feedback"></div>
   <div class="rpg-phone-app-input-box">
-    <input type="text" class="rpg-phone-app-input" id="rpg_phone_custom_action_input" placeholder="Custom action…" autocomplete="off"/>
+    <input type="text" class="rpg-phone-app-input" id="rpg_phone_custom_action_input" placeholder="Custom action?" autocomplete="off"/>
     <button class="rpg-phone-app-btn-secondary" id="rpg_phone_custom_action_send">Send</button>
   </div>
   ${reviewsHTML ? `<div class="rpg-phone-app-reviews">${reviewsHTML}</div>` : ''}
@@ -2777,10 +2778,10 @@ async function _renderInstalledApp(appId, pageId, params, screen) {
         const feedbackEl = screen.querySelector('#rpg_phone_app_action_feedback');
         const doAction = async (prompt, label) => {
             if (feedbackEl) feedbackEl.innerHTML = `<div class="rpg-phone-loading"><div class="rpg-phone-spinner"></div></div>`;
-            _logPhoneActivity('app', app.name, 'out', `${label}: "${_summarizeText(item.title, 40)}"`);
+            _logPhoneActivity('app', app.name, 'out', `${label}: "${_summarizeText(item.title || item.heading, 40)}"`);
             const sceneCtx = _buildSceneContext(800);
             const sys = `You are simulating the app "${app.name}" in this story world. Generate a brief, realistic in-app response to the user's action.`;
-            const usr = `${sceneCtx}\n\nApp: ${app.name}\nContent: "${item.title}" — ${item.description || ''}\nUser action: "${label}"\n${prompt ? `Instruction: ${prompt}` : ''}\n\nRespond naturally as this app would.`;
+            const usr = `${sceneCtx}\n\nApp: ${app.name}\nContent: "${item.title || item.heading}"\nUser action: "${label}"\n${prompt ? `Instruction: ${prompt}` : ''}\n\nRespond naturally as this app would.`;
             try {
                 const reply = (await sendPhoneRequest(sys, usr))?.trim() || 'Action completed.';
                 if (feedbackEl) feedbackEl.innerHTML = `<div class="rpg-phone-app-feedback-box">${_escHtml(reply)}</div>`;
@@ -2807,27 +2808,86 @@ async function _renderInstalledApp(appId, pageId, params, screen) {
         };
         document.getElementById('rpg_phone_custom_action_send')?.addEventListener('click', sendCustom);
         document.getElementById('rpg_phone_custom_action_input')?.addEventListener('keydown', e => { if (e.key === 'Enter') sendCustom(); });
+        
+        return;
     }
-}
 
-function _renderAppFeed(screen, app, items) {
-    const categories = app.categories || [];
-    const tabsHTML = categories.map(c => `<button class="rpg-phone-app-tab">${_escHtml(c)}</button>`).join('');
-    const cardsHTML = items.map((item, i) => `
+    if (!screenDef) { screen.innerHTML = `<div class="rpg-phone-error">Screen "${currentScreenId}" not found in blueprint.</div>`; return; }
+
+    _logPhoneActivity('app', app.name, 'out', `Opened ${app.name} - ${currentScreenId}`);
+    const cacheKey = `app_screen_${appId}_${currentScreenId}`;
+
+    const renderNav = () => {
+        if (!app.navigation || app.navigation.length <= 1) return '';
+        return `
+<div class="rpg-phone-reddit-tabs" style="overflow-x: auto; flex-wrap: nowrap; border-bottom: 1px solid rgba(255,255,255,0.1);">
+  ${app.navigation.map(n => `
+    <button class="rpg-phone-reddit-tab ${n.targetScreen === currentScreenId ? 'active' : ''}" data-nav="${n.targetScreen}" style="white-space: nowrap; padding: 10px 8px;">
+      ${n.icon || ''} ${n.label}
+    </button>
+  `).join('')}
+</div>`;
+    };
+
+    const bindNav = () => {
+        screen.querySelectorAll('.rpg-phone-reddit-tab[data-nav]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                _navigateTo(`installed_${appId}`, btn.dataset.nav);
+            });
+        });
+    };
+
+    const _renderScreenUI = (data) => {
+        let contentHTML = '';
+        
+        if (screenDef.type === 'feed') {
+            const items = Array.isArray(data) ? data : (data.items || []);
+            contentHTML = items.map((item, i) => `
 <div class="rpg-phone-app-card" data-idx="${i}">
   <div class="rpg-phone-app-card-top">
-    <div class="rpg-phone-app-card-title">${_escHtml(item.title || '')}</div>
+    <div class="rpg-phone-app-card-title">${_escHtml(item[screenDef.uiSchema?.titleField || 'title'] || '')}</div>
     ${item.badge ? `<span class="rpg-phone-app-card-badge">${_escHtml(item.badge)}</span>` : ''}
   </div>
   ${item.subtitle ? `<div class="rpg-phone-app-card-subtitle">${_escHtml(item.subtitle)}</div>` : ''}
-  ${item.description ? `<div class="rpg-phone-app-card-desc">${_escHtml(item.description.slice(0, 120))}…</div>` : ''}
+  ${item[screenDef.uiSchema?.imageField || 'image'] ? `<div style="margin-top:8px;">${_parsePhoneImages(`[IMAGE: ${item[screenDef.uiSchema?.imageField || 'image']}]`)}</div>` : ''}
+  ${item[screenDef.uiSchema?.bodyField || 'description'] ? `<div class="rpg-phone-app-card-desc">${_escHtml(String(item[screenDef.uiSchema?.bodyField || 'description']).slice(0, 200))}...</div>` : ''}
   <div class="rpg-phone-app-card-footer">
-    <span>${Object.entries(item.stats || {}).slice(0,2).map(([k,v]) => `${k}: ${v}`).join(' · ')}</span>
-    <span class="rpg-phone-app-card-action">${(item.actions?.[0]?.label) || 'View →'}</span>
+    <span>${Object.entries(item.stats || {}).slice(0,2).map(([k,v]) => `${k}: ${v}`).join('  ')}</span>
+    <span class="rpg-phone-app-card-action">View &rarr;</span>
   </div>
 </div>`).join('');
+            
+        } else if (screenDef.type === 'dashboard' || screenDef.type === 'profile') {
+            const stats = Object.entries(data.stats || {}).map(([k,v]) => `<div style="text-align:center; flex:1;"><div style="font-size:16px; font-weight:bold;">${_escHtml(v)}</div><div style="font-size:10px; opacity:0.6;">${_escHtml(k)}</div></div>`).join('');
+            contentHTML = `
+<div style="padding:16px; text-align:center;">
+    <div style="font-size:48px; margin-bottom:8px;">👤</div>
+    <div style="font-size:20px; font-weight:bold;">${_escHtml(data[screenDef.uiSchema?.header || 'username'] || app.name)}</div>
+    <div style="font-size:14px; opacity:0.8; margin-bottom:16px;">${_escHtml(data.bio || data.description || '')}</div>
+    ${stats ? `<div style="display:flex; justify-content:space-around; padding:12px; background:rgba(255,255,255,0.05); border-radius:12px; margin-bottom:16px;">${stats}</div>` : ''}
+    <div style="text-align:left;">
+        ${(data.recentActivity || data.posts || []).map(a => `<div style="padding:12px; border-bottom:1px solid rgba(255,255,255,0.1);">${_escHtml(a.title || a.text || a.content || '')}</div>`).join('')}
+    </div>
+</div>`;
+        } else if (screenDef.type === 'gallery') {
+            const items = Array.isArray(data) ? data : (data.images || []);
+            contentHTML = `<div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:8px;">` + items.map((item, i) => `
+<div class="rpg-phone-app-card" data-idx="${i}" style="margin:0; padding:4px;">
+    ${_parsePhoneImages(`[IMAGE: ${item.prompt || item.image || item.photo}]`)}
+    <div style="font-size:11px; margin-top:4px; opacity:0.8; text-align:center;">${_escHtml(item.caption || item.title || '')}</div>
+</div>`).join('') + `</div>`;
+        } else if (screenDef.type === 'chat') {
+            const items = Array.isArray(data) ? data : (data.messages || []);
+            contentHTML = `<div style="padding:12px; display:flex; flex-direction:column; gap:12px;">` + items.map(m => `
+<div style="align-self: ${m.isUser ? 'flex-end' : 'flex-start'}; background: ${m.isUser ? '#007aff' : 'rgba(255,255,255,0.1)'}; padding:8px 12px; border-radius:12px; max-width:80%;">
+    ${m.author ? `<div style="font-size:10px; opacity:0.7; margin-bottom:4px;">${_escHtml(m.author)}</div>` : ''}
+    <div>${_escHtml(m.text || m.content || '')}</div>
+</div>`).join('') + `</div>`;
+        } else {
+            contentHTML = `<pre style="padding:16px; font-size:10px; white-space:pre-wrap; word-wrap:break-word;">${_escHtml(JSON.stringify(data, null, 2))}</pre>`;
+        }
 
-    screen.innerHTML = `
+        screen.innerHTML = `
 <div class="rpg-phone-custom-app">
   <div class="rpg-phone-app-banner">
     <div class="rpg-phone-app-header-left">
@@ -2838,21 +2898,58 @@ function _renderAppFeed(screen, app, items) {
       </div>
     </div>
   </div>
-  ${tabsHTML ? `<div class="rpg-phone-app-tabs">${tabsHTML}</div>` : ''}
-  <div class="rpg-phone-app-feed">${cardsHTML}</div>
+  ${renderNav()}
+  <div class="rpg-phone-custom-app-content">
+      ${contentHTML}
+  </div>
 </div>`;
+        
+        bindNav();
+        _bindPhoneImages(screen);
+        
+        if (screenDef.type === 'feed' || screenDef.type === 'gallery') {
+            screen.querySelectorAll('.rpg-phone-app-card').forEach(el => {
+                el.addEventListener('click', () => {
+                    const idx = parseInt(el.dataset.idx, 10);
+                    const items = Array.isArray(data) ? data : (data.items || data.images || []);
+                    if (items[idx]) _navigateTo(`installed_${appId}`, 'detail', { item: items[idx] });
+                });
+            });
+        }
+    };
 
-    screen.querySelectorAll('.rpg-phone-app-card').forEach(el => {
-        el.addEventListener('click', () => {
-            const idx = parseInt(el.dataset.idx, 10);
-            _navigateTo(`installed_${app.id}`, 'detail', { item: items[idx] });
-        });
-    });
+    if (ps.phoneCache[cacheKey] && !params.loadMore) { 
+        _renderScreenUI(ps.phoneCache[cacheKey]);
+        _setRefreshAction(() => { delete ps.phoneCache[cacheKey]; savePhoneState(); _renderInstalledApp(appId, pageId, params, screen); });
+        return; 
+    }
+
+    const sceneCtx = _buildSceneContext(800);
+    const sys = `You generate fresh JSON content for the app "${app.name}" (${app.description || ''}) in this story world. Reply ONLY valid JSON. CRITICAL: DO NOT wrap the output in markdown code blocks. DO NOT use \`\`\`json or \`\`\`. Write the JSON directly in plain text!`;
+    const usr = `${sceneCtx}\n\n${screenDef.generationPrompt}\nFollow this exact JSON schema structure:\n${JSON.stringify(screenDef.uiSchema || {})}`;
+    
+    screen.innerHTML = `<div class="rpg-phone-loading"><div class="rpg-phone-spinner"></div><p>Loading ${currentScreenId}...</p></div>`;
+    
+    try {
+        const raw = await sendPhoneRequest(sys, usr);
+        const data = _parseJsonRobust(raw, null);
+        if (!data) throw new Error("AI returned invalid JSON");
+        
+        if (params.loadMore && ps.phoneCache[cacheKey]) {
+            if (Array.isArray(ps.phoneCache[cacheKey]) && Array.isArray(data)) {
+                ps.phoneCache[cacheKey] = [...ps.phoneCache[cacheKey], ...data];
+            } else {
+                ps.phoneCache[cacheKey] = data; // If it's a dashboard, just overwrite
+            }
+        } else {
+            ps.phoneCache[cacheKey] = data;
+        }
+        
+        savePhoneState();
+        _renderScreenUI(ps.phoneCache[cacheKey]);
+        _setRefreshAction(() => { delete ps.phoneCache[cacheKey]; savePhoneState(); _renderInstalledApp(appId, pageId, params, screen); });
+    } catch (e) { screen.innerHTML = `${renderNav()}<div class="rpg-phone-error">Generation failed: ${_escHtml(e.message)}</div>`; bindNav(); }
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// MESSAGES APP
-// ─────────────────────────────────────────────────────────────────────────────
 
 async function _renderMessagesApp(pageId, params, screen) {
     _setNavTitle('Messages');
@@ -3663,7 +3760,76 @@ function _bindSettingsPanel() {
     document.getElementById('sp_autoputdown_cb')?.addEventListener('change', e => { s.autoPutDownMessage = e.target.checked; saveSettings(); });
     document.getElementById('sp_putdown_textbox_cb')?.addEventListener('change', e => { s.putDownMessageToTextbox = e.target.checked; saveSettings(); });
     document.getElementById('sp_img_cmd')?.addEventListener('change', e => { s.imageGenCommand = e.target.value; saveSettings(); });
-    document.getElementById('sp_img_inst')?.addEventListener('change', e => { s.imagePromptInstruction = e.target.value; saveSettings(); });
+    
+    const elImgInst = document.getElementById('sp_img_inst');
+    const elProfVis = document.getElementById('sp_prof_vis_inst');
+    const elPresetSel = document.getElementById('sp_img_preset_select');
+    
+    const saveInstAndVis = () => {
+        s.imagePromptInstruction = elImgInst?.value || '';
+        s.profileVisualPrompt = elProfVis?.value || '';
+        saveSettings();
+    };
+    
+    elImgInst?.addEventListener('change', saveInstAndVis);
+    elProfVis?.addEventListener('change', saveInstAndVis);
+    
+    elPresetSel?.addEventListener('change', () => {
+        const idx = elPresetSel.value;
+        if (idx !== '' && s.imagePromptPresets && s.imagePromptPresets[idx]) {
+            const preset = s.imagePromptPresets[idx];
+            if (elImgInst) elImgInst.value = preset.instruction || '';
+            if (elProfVis) elProfVis.value = preset.profileVisual || '';
+            saveInstAndVis();
+        }
+    });
+    
+    document.getElementById('sp_img_preset_save')?.addEventListener('click', () => {
+        let name = prompt("Enter a name for this preset:", elPresetSel.options[elPresetSel.selectedIndex]?.text !== '-- Custom --' ? elPresetSel.options[elPresetSel.selectedIndex].text : '');
+        if (!name) return;
+        name = name.trim();
+        if (!name) return;
+        
+        if (!s.imagePromptPresets) s.imagePromptPresets = [];
+        const existingIdx = s.imagePromptPresets.findIndex(p => p.name.toLowerCase() === name.toLowerCase());
+        
+        const presetData = {
+            name: name,
+            instruction: elImgInst?.value || '',
+            profileVisual: elProfVis?.value || ''
+        };
+        
+        if (existingIdx >= 0) {
+            s.imagePromptPresets[existingIdx] = presetData;
+        } else {
+            s.imagePromptPresets.push(presetData);
+        }
+        saveSettings();
+        
+        // Quick re-render to update the dropdown list
+        const container = document.getElementById('sillyphone_settings_container');
+        if (container) {
+            container.innerHTML = _buildSettingsHTML();
+            _bindSettingsPanel();
+            document.getElementById('sp_img_preset_select').value = existingIdx >= 0 ? existingIdx : s.imagePromptPresets.length - 1;
+        }
+    });
+    
+    document.getElementById('sp_img_preset_del')?.addEventListener('click', () => {
+        const idx = elPresetSel?.value;
+        if (idx === '' || !s.imagePromptPresets || !s.imagePromptPresets[idx]) return;
+        if (confirm(`Delete preset "${s.imagePromptPresets[idx].name}"?`)) {
+            s.imagePromptPresets.splice(idx, 1);
+            saveSettings();
+            
+            const container = document.getElementById('sillyphone_settings_container');
+            if (container) {
+                container.innerHTML = _buildSettingsHTML();
+                _bindSettingsPanel();
+            }
+        }
+    });
+
     document.getElementById('sp_phone_mode_cb')?.addEventListener('change', e => { s.phoneMode = e.target.checked; saveSettings(); });
     const psSlider = document.getElementById('sp_phone_scale');
     const psLabel = document.getElementById('sp_phone_scale_label');
